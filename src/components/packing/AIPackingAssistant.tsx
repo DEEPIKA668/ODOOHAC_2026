@@ -1,6 +1,8 @@
 "use client";
-import { motion } from "framer-motion";
-import { Sparkles, Cloud, Thermometer, AlertCircle } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Sparkles, Cloud, Thermometer, AlertCircle, Send, Loader2 } from "lucide-react";
+import { useTraveloopStore } from "@/store/useTraveloopStore";
 
 const recommendations = [
   {
@@ -27,6 +29,68 @@ const recommendations = [
 ];
 
 export function AIPackingAssistant() {
+  const weather = useTraveloopStore((s) => s.weather);
+  const trips = useTraveloopStore((s) => s.trips);
+  const primaryTrip = trips.find((t) => t.status === "upcoming") ?? trips[0];
+
+  const contextLine = useMemo(() => {
+    const w0 = weather?.days?.[0];
+    const city = weather?.city || primaryTrip?.destination || "your destination";
+    if (!w0) return `Trip: ${city}`;
+    return `Trip: ${city} · Today: ${w0.condition}, ${w0.high}°/${w0.low}° · Rain ${w0.rainfall}% · UV ${w0.uvIndex}/11`;
+  }, [weather, primaryTrip]);
+
+  type Msg = { role: "user" | "assistant"; content: string };
+  const [openChat, setOpenChat] = useState(false);
+  const [messages, setMessages] = useState<Msg[]>([
+    {
+      role: "assistant",
+      content:
+        "Tell me your trip city + activities and I’ll generate a tight packing plan with essentials, weather pivots, and weight-conscious swaps.",
+    },
+  ]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const send = useCallback(async () => {
+    const text = input.trim();
+    if (!text || loading) return;
+    setInput("");
+    setError(null);
+    const next: Msg = { role: "user", content: text };
+    setMessages((m) => [...m, next]);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: [
+            {
+              role: "user",
+              content:
+                `You are Traveloop Packing Agent. Return a packing checklist grouped by categories, plus 3 AI warnings.` +
+                ` Keep it under 14 bullet lines. Use concise bullets.\n` +
+                `${contextLine}\n\nUser request: ${text}`,
+            },
+          ],
+        }),
+      });
+      const data = (await res.json()) as { content?: string; error?: string; hint?: string; detail?: string };
+      if (!res.ok) {
+        setError([data.error ?? data.detail ?? `Request failed (${res.status})`, data.hint].filter(Boolean).join(" — "));
+        return;
+      }
+      const reply = data.content?.trim();
+      if (reply) setMessages((m) => [...m, { role: "assistant", content: reply }]);
+    } catch {
+      setError("Network error — is the dev server running?");
+    } finally {
+      setLoading(false);
+    }
+  }, [input, loading, contextLine]);
+
   return (
     <div className="glass-panel p-6 rounded-3xl sticky top-24 h-fit">
       <div className="flex items-center gap-2 mb-6">
@@ -63,9 +127,75 @@ export function AIPackingAssistant() {
         })}
       </div>
 
-      <button className="w-full mt-6 py-2 px-4 bg-primary/20 border border-primary/30 rounded-xl text-sm font-medium text-primary hover:bg-primary/30 transition-colors">
-        Generate Full Recommendations
+      <button
+        type="button"
+        onClick={() => setOpenChat((v) => !v)}
+        className="w-full mt-6 py-2 px-4 bg-primary/20 border border-primary/30 rounded-xl text-sm font-medium text-primary hover:bg-primary/30 transition-colors"
+      >
+        {openChat ? "Close Packing Chat" : "Generate Full Recommendations"}
       </button>
+
+      <AnimatePresence>
+        {openChat ? (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            className="mt-4 rounded-2xl border border-white/10 bg-white/5 overflow-hidden"
+          >
+            <div className="px-4 py-3 border-b border-white/10">
+              <p className="text-xs text-gray-500 uppercase tracking-wider">
+                {contextLine}
+              </p>
+            </div>
+            <div className="p-4 max-h-[240px] overflow-y-auto space-y-3">
+              {messages.map((m, i) => (
+                <div
+                  key={`${i}-${m.role}`}
+                  className={
+                    m.role === "user"
+                      ? "ml-auto max-w-[90%] bg-primary/20 border border-primary/30 px-3 py-2 rounded-2xl rounded-tr-none"
+                      : "mr-auto max-w-[95%] glass px-3 py-2 rounded-2xl rounded-tl-none"
+                  }
+                >
+                  <p className="text-xs text-gray-200 whitespace-pre-wrap">{m.content}</p>
+                </div>
+              ))}
+              {loading ? (
+                <div className="flex items-center gap-2 text-xs text-gray-400">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+                  Packing agent thinking…
+                </div>
+              ) : null}
+              {error ? (
+                <p className="text-xs text-red-300 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">
+                  {error}
+                </p>
+              ) : null}
+            </div>
+            <div className="p-3 border-t border-white/10">
+              <div className="relative flex items-center">
+                <input
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && send()}
+                  placeholder="e.g., 5 days rain + hiking + city nightlife"
+                  className="w-full bg-black/40 border border-white/10 rounded-full pl-4 pr-12 py-2.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-primary"
+                  disabled={loading}
+                />
+                <button
+                  type="button"
+                  onClick={send}
+                  disabled={loading || !input.trim()}
+                  className="absolute right-1.5 p-2 bg-primary rounded-full text-white hover:bg-primary/90 transition-colors disabled:opacity-40"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
 
       <div className="mt-6 p-3 bg-primary/10 border border-primary/20 rounded-xl">
         <p className="text-xs text-gray-300 italic">

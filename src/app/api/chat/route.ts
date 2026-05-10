@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveOllamaModelTag } from "@/lib/ollama-model";
+import { ollamaRespond } from "@/lib/ollama";
 
 type ChatMessage = { role: "user" | "assistant" | "system"; content: string };
 
@@ -34,38 +35,19 @@ export async function POST(request: Request) {
   };
 
   try {
-    const ollamaRes = await fetch(`${host}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        messages: [system, ...messages],
-        stream: false,
-      }),
+    const { content, usedEndpoint } = await ollamaRespond({
+      host,
+      model,
+      messages: [system, ...messages],
+      timeoutMs: 45000,
     });
-
-    if (!ollamaRes.ok) {
-      const errText = await ollamaRes.text();
-      return NextResponse.json(
-        {
-          error: "Ollama request failed",
-          detail: errText.slice(0, 500),
-          hint: `Is Ollama running at ${host} with model ${model}? Try: ollama pull ${model}`,
-        },
-        { status: 502 }
-      );
-    }
-
-    const data = (await ollamaRes.json()) as {
-      message?: { content?: string };
-    };
-    const content = data.message?.content?.trim() ?? "";
 
     return NextResponse.json({
       role: "assistant" as const,
       content: content || "(empty response — check model output)",
       model,
       modelAuto: !process.env.OLLAMA_MODEL?.trim(),
+      endpoint: usedEndpoint,
     });
   } catch (e) {
     return NextResponse.json(

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveOllamaModelTag } from "@/lib/ollama-model";
+import { ollamaRespond } from "@/lib/ollama";
 
 export async function POST(request: Request) {
   let body: { title?: string; body?: string; mood?: string };
@@ -23,44 +24,23 @@ export async function POST(request: Request) {
   const mood = body.mood?.trim() ?? "";
 
   try {
-    const ollamaRes = await fetch(`${host}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        messages: [
-          {
-            role: "system",
-            content:
-              "You summarize travel journal entries in exactly two short sentences. " +
-              "No greeting or preamble. Warm, specific, no hashtags.",
-          },
-          {
-            role: "user",
-            content: `Title: ${title || "(untitled)"}\nMood: ${mood || "—"}\n\n${text}`,
-          },
-        ],
-        stream: false,
-      }),
-    });
-
-    if (!ollamaRes.ok) {
-      const errText = await ollamaRes.text();
-      return NextResponse.json(
+    const { content: summary } = await ollamaRespond({
+      host,
+      model,
+      messages: [
         {
-          summary: null,
-          fallback:
-            "AI summary offline — entry saved; start Ollama for live synthesis.",
-          detail: errText.slice(0, 300),
+          role: "system",
+          content:
+            "You summarize travel journal entries in exactly two short sentences. " +
+            "No greeting or preamble. Warm, specific, no hashtags.",
         },
-        { status: 200 }
-      );
-    }
-
-    const data = (await ollamaRes.json()) as {
-      message?: { content?: string };
-    };
-    const summary = data.message?.content?.trim() ?? "";
+        {
+          role: "user",
+          content: `Title: ${title || "(untitled)"}\nMood: ${mood || "—"}\n\n${text}`,
+        },
+      ],
+      timeoutMs: 45000,
+    });
 
     return NextResponse.json({
       summary: summary || "—",
